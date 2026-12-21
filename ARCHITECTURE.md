@@ -191,8 +191,16 @@ that the cdhash requirement admits only the installed app (`codesign --verify -R
 acquired with a direct `Md=1` write in 0.06–0.21 s (no `Ftst` needed), converged to the target ±30 rpm in about 3 s, held for 20 s.
 On release, writing `Md=0` succeeds at once, but an immediate read still shows 1 for a moment → release now waits until Md reads back as 0.
 Afterwards Md=0, Ftst=0, and the target RPM dropped back under macOS control.
-**Not yet done (needs root)**: measuring the release read-back delay with the updated `fan-test`,
-helper install and connection, and real release behavior on sleep and crash.
+**Helper on hardware (2026-12-21, M4 Pro / macOS 26.3, from `/Library/Logs/ThermoBarHelper.log`)**:
+- Install, connection and takeover in Manual and Temp Rules: acquire in about 1 s per fan, held at the target ±60 rpm.
+- Release read-back after `Md=0`: 0.05–0.22 s across 20+ releases.
+- SIGTERM (helper reinstall): `release: signal 15`, both fans read back as released within 1 s, then the new helper re-acquired.
+- Sleep in Manual mode: on `kIOMessageSystemWillSleep` both held fans were released and read back (0.19–0.22 s) before the
+  sleep was allowed; on wake (`HasPoweredOn`) both were re-acquired within 1 s. In these runs the system woke again within
+  about a second (no `Entering Sleep state` entry in `pmset -g log`), so a long sleep has not been observed; the helper path is the same.
+- Lid close with external displays attached does not sleep the Mac (clamshell mode), so it is not a sleep test.
+
+**Not yet done**: release after the app crashes (connection invalidation / lease expiry) observed on hardware, and a long sleep.
 
 - Verified: SMC reads, HID reads, key enumeration, sensor classification (load test) and fan values on M4 Pro + macOS 26.3;
   universal build; running the x86_64 binary under Rosetta; popover rendering (light and dark); unit tests;

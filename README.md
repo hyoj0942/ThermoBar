@@ -80,7 +80,7 @@ Writing to the SMC is a bit like holding the thermostat for someone else's house
 
 | Hardware | Status |
 |---|---|
-| **Apple M4 Pro** (MacBook Pro, Mac16,8), macOS 26.3 | ✅ Measured: sensors, and fan takeover, hold and release through the helper (Manual, Temp Rules) and `tbctl fan-test`. Release on sleep and on crash is implemented but not yet observed on hardware |
+| **Apple M4 Pro** (MacBook Pro, Mac16,8), macOS 26.3 | ✅ Measured: sensors; fan takeover, hold and release through the helper (Manual, Temp Rules) and `tbctl fan-test`; release when the helper is stopped; release before sleep and takeover again after wake. Release after an app crash is implemented but not yet observed on hardware |
 | **Apple M1 / M2 / M3** | 🟡 Should work by design: the same Apple Silicon code path handles both known fan-unlock variants (direct `F%dMd`, or the `Ftst` unlock), the M1/M2 sensor names and the M3's `Tf*` keys. **Not yet verified on real hardware.** [Feedback welcome](https://github.com/hyoj0942/ThermoBar/issues) |
 | **Intel Macs with fans** | 🟡 There is a code path (`F%dMd`, or the `FS! ` mask on older models), but it is untested |
 | **Fanless Macs** (MacBook Air) | Monitoring only. The dashboard hides the fan controls and the rpm chart |
