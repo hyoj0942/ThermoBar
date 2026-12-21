@@ -1,0 +1,14 @@
+# SwiftPM / Xcode
+.build/
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+
+# Bundle output from Scripts/bundle.sh
+build/
+*.app
+*.dSYM/
+
+# macOS
+.DS_Store
