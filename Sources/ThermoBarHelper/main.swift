@@ -150,7 +150,9 @@ final class HelperService: NSObject, NSXPCListenerDelegate, ThermoBarHelperXPC {
         loop.controller.cancel.set(true)   // abort a slow acquire so the release is prompt
         queue.async {
             self.loop.controller.cancel.set(false)
-            self.loop.setPolicy(FanPolicy(mode: .systemAuto))
+            var released = self.loop.policy   // keep the user's emergency limit; only the mode changes
+            released.mode = .systemAuto
+            self.loop.setPolicy(released)
             self.loop.releaseAll()
             reply()
         }

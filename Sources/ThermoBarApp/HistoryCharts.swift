@@ -51,7 +51,8 @@ struct HistoryCharts: View {
     @Binding var hoverFraction: Double?
 
     static let yDomain: ClosedRange<Double> = 30...115
-    static let warningLine: Double = 100
+    /// The emergency limit the user set: the dashed line shows where fans go to maximum.
+    @MainActor static var warningLine: Double { HelperClient.shared.effectiveEmergencyLimit }
     private static let axisLabelWidth: CGFloat = 30
 
     var body: some View {

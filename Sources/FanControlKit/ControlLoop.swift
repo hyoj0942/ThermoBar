@@ -11,6 +11,8 @@ public final class ControlLoop {
     public private(set) var policy = FanPolicy()
     private var engine = RuleEngine()
     private var governor = SafetyGovernor()
+    private var emergencySince: Date?
+    private var emergencyIsSensorLoss = false
     private var cpuSmoother = Smoother(timeConstant: 4)
     private var gpuSmoother = Smoother(timeConstant: 4)
 
@@ -38,6 +40,10 @@ public final class ControlLoop {
 
     public func setPolicy(_ policy: FanPolicy) {
         if policy != self.policy { log("policy: \(policy.mode.rawValue)") }
+        if policy.emergencyLimit != self.policy.emergencyLimit {
+            log("emergency limit: \(Int(policy.emergencyLimit))° average, \(Int(policy.emergencyLimit) + 10)° peak")
+        }
+        governor.setLimit(policy.emergencyLimit)
         // No governor reset here: switching Manual <-> Temp Rules during an emergency must not
         // drop protection. The governor resets only when the loop stops driving the fans.
         self.policy = policy
@@ -48,6 +54,11 @@ public final class ControlLoop {
     /// Final release for process exit. After this, `tick` never acquires again.
     public func terminate() {
         terminated = true
+        if emergency != nil {
+            log("emergency off: helper exiting")
+            emergency = nil
+            emergencySince = nil
+        }
         releaseAll()
     }
 
@@ -77,6 +88,10 @@ public final class ControlLoop {
             governor.reset()
             cpuSmoother.reset()
             gpuSmoother.reset()
+            if emergency != nil {
+                log("emergency off: fan control stopped, macOS has the fans")
+                emergencySince = nil
+            }
             emergency = nil
             if case .unsupported(let why) = controller.style, sessionActive, policy.mode != .systemAuto {
                 decision = "System Auto (\(why))"
@@ -95,11 +110,15 @@ public final class ControlLoop {
         let hottestSmoothed = [cpu, gpu].compactMap { $0 }.max()
         let hottestInstant = [snapshot.cpuCelsius, snapshot.gpuCelsius].compactMap { $0 }.max()
         let command: FanCommand
+        let previous = emergency.map { _ in emergencyIsSensorLoss }
+        defer { logEmergencyChange(from: previous, now: now, cpu: cpu, gpu: gpu, peak: hottestInstant) }
         switch governor.update(smoothedCPU: hottestSmoothed, instantCPU: hottestInstant, now: now) {
         case .sensorLoss:
+            emergencyIsSensorLoss = true
             emergency = "no CPU/GPU temperature: macOS keeps control"
             command = .systemAuto
         case .emergency(let reason):
+            emergencyIsSensorLoss = false
             emergency = reason
             command = .maximum(reason: reason)
         case .normal:
@@ -107,6 +126,29 @@ public final class ControlLoop {
             command = engine.command(policy: policy, inputs: ThermalInputs(cpu: cpu, gpu: gpu))
         }
         apply(command, now: now)
+    }
+
+    /// One line when protection starts, changes kind (overheat ↔ sensor loss) or ends, so its
+    /// frequency can be measured from the helper log. `previous`: nil = none, else whether it was
+    /// sensor loss. Temperatures are °C: smoothed CPU and GPU, and the raw peak.
+    private func logEmergencyChange(from previous: Bool?, now: Date, cpu: Double?, gpu: Double?, peak: Double?) {
+        func t(_ value: Double?) -> String { value.map { String(format: "%.1f°", $0) } ?? "—" }
+        let temps = "avg CPU \(t(cpu)) GPU \(t(gpu)), peak \(t(peak))"
+        let lasted = emergencySince.map { " after \(Int(now.timeIntervalSince($0))) s" } ?? ""
+        let current = emergency.map { _ in emergencyIsSensorLoss }
+        switch (previous, current) {
+        case (nil, .some):
+            emergencySince = now
+            log("emergency on: \(emergency ?? ""); \(temps)")
+        case (.some, nil):
+            emergencySince = nil
+            log("emergency off\(lasted); \(temps)")
+        case (.some(let was), .some(let isNow)) where was != isNow:
+            emergencySince = now
+            log("emergency changed\(lasted): \(emergency ?? ""); \(temps)")
+        default:
+            break
+        }
     }
 
     private func apply(_ command: FanCommand, now: Date) {

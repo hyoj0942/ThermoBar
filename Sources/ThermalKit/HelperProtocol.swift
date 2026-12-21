@@ -8,7 +8,8 @@ public enum HelperConstants {
     public static let plistPath = "/Library/LaunchDaemons/io.thermobar.helper.plist"
     /// Root-owned code-signing requirement for allowed clients (cdhashes of the installed app).
     public static let requirementPath = "/Library/Application Support/ThermoBar/client.requirement"
-    public static let protocolVersion = 1
+    /// 2: the policy carries `emergencyLimit` (a version-1 helper ignores it and uses 100 °C).
+    public static let protocolVersion = 2
     /// The helper releases all fans when the app has not renewed its lease for this long.
     public static let leaseSeconds: TimeInterval = 30
 }

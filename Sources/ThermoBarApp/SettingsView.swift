@@ -87,6 +87,26 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
+                Stepper(value: $helper.policy.emergencyLimit, in: FanPolicy.emergencyLimitRange, step: 1) {
+                    LabeledContent(tr("All fans to maximum at"),
+                                   value: tr("%@ average · %@ peak", degrees(helper.policy.emergencyLimit),
+                                             degrees(helper.policy.emergencyLimit + 10)))
+                }
+                if helper.helperIgnoresEmergencyLimit {
+                    Label(tr("The installed fan helper is older and still uses 100 °C. Reinstall it to apply this limit."),
+                          systemImage: "exclamationmark.circle")
+                        .font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } header: {
+                Text(tr("Emergency protection"))
+            } footer: {
+                Text(tr("Applies in Manual and Temp Rules. Triggers when the hottest CPU/GPU average stays at this level for 10 s, or a single sensor stays at the peak level for 3 s. Ends after 30 s at least %@ below it with no sensor at the peak level.",
+                        delta(5)))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Section {
                 Toggle(tr("Check for updates automatically"), isOn: $settings.checkForUpdates)
                 HStack {
                     Button(tr("Check Now")) { updater.check(userInitiated: true) }
@@ -120,6 +140,14 @@ struct SettingsView: View {
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
         .environment(\.locale, settings.locale)
+    }
+
+    private func degrees(_ celsius: Double) -> String {
+        "\(Int(settings.unit.value(celsius).rounded()))\(settings.unit.symbol)"
+    }
+
+    private func delta(_ celsius: Double) -> String {
+        "\(Int(settings.unit.delta(celsius).rounded()))\(settings.unit.symbol)"
     }
 
     private var helperStatus: String {

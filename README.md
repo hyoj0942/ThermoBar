@@ -58,11 +58,14 @@ Writing to the SMC is a bit like holding the thermostat for someone else's house
 - **Emergency override.** While Manual or Temp Rules is active, every fan goes to maximum in either
   of two cases. The one exception: if macOS has just taken the fans back after a failed write,
   they stay under macOS control until the retry window ends.
-  - the smoothed CPU/GPU temperature stays at or above 100 °C for 10 s;
-  - the raw peak stays at or above 110 °C for 3 s.
+  - the smoothed CPU/GPU temperature stays at or above the **emergency limit** for 10 s;
+  - the raw peak stays at or above the limit + 10 °C for 3 s.
 
-  This wins over whatever you configured. Your setting comes back only after the temperature stays
-  at or below 90 °C, with no peak at 110 °C, for a full minute.
+  The limit is 100 °C by default. You can set it from 95 to 105 °C in **Settings → Emergency
+  protection**, which puts the peak level at 105–115 °C. Raise it if your Mac runs hot under
+  normal load. This override wins over whatever you configured. Your setting comes back after the
+  temperature stays at least 5 °C below the limit, with no peak at the peak level, for 30 s. The
+  helper log records when each emergency starts and ends.
 - **Always hands back.** A small root helper does the writing. It returns the fans to macOS when:
 
   | Event | What happens |

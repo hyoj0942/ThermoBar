@@ -117,6 +117,14 @@ final class HelperClient: ObservableObject {
 
     var canControl: Bool { state == .connected }
 
+    /// A connected helper older than protocol 2 ignores `emergencyLimit` and keeps 100 °C.
+    var helperIgnoresEmergencyLimit: Bool { (status?.protocolVersion ?? HelperConstants.protocolVersion) < 2 }
+
+    /// The limit the helper actually enforces (for the chart line).
+    var effectiveEmergencyLimit: Double {
+        helperIgnoresEmergencyLimit ? FanPolicy.defaultEmergencyLimit : policy.emergencyLimit
+    }
+
     /// What the mode picker shows: the pending pick while installing, else the saved mode.
     var displayedMode: FanPolicy.Mode { pendingMode ?? policy.mode }
 
@@ -347,7 +355,7 @@ final class HelperClient: ObservableObject {
         connection = nil
         state = .connected
         policy.mode = mode
-        status = HelperStatus(protocolVersion: 1, controlStyle: "mode key + Ftst", policyMode: mode,
+        status = HelperStatus(protocolVersion: HelperConstants.protocolVersion, controlStyle: "mode key + Ftst", policyMode: mode,
                               decision: mode == .rules ? "CPU ≥ 80° → 40%" : mode == .fixed ? "manual \(Int(policy.fixedPercent))%" : "System Auto",
                               emergency: nil, lostControlUntil: nil, lastError: nil,
                               fans: [.init(id: 0, held: mode != .systemAuto, targetRPM: 4521),

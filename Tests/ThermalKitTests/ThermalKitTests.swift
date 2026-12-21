@@ -206,7 +206,49 @@ import Testing
 
     @Test func defaultsMatchChosenLimits() {
         let g = SafetyGovernor()
-        #expect(g.smoothedLimit == 100 && g.instantLimit == 110 && g.clearBelow == 90)
+        #expect(g.smoothedLimit == 100 && g.instantLimit == 110 && g.clearBelow == 95 && g.clearAfter == 30)
+    }
+
+    @Test func limitScalesPeakAndClearLevels() {
+        let low = SafetyGovernor(limit: 95), high = SafetyGovernor(limit: 105)
+        #expect(low.smoothedLimit == 95 && low.instantLimit == 105 && low.clearBelow == 90)
+        #expect(high.smoothedLimit == 105 && high.instantLimit == 115 && high.clearBelow == 100)
+    }
+
+    @Test func changingTheLimitKeepsAnActiveEmergency() {
+        var g = SafetyGovernor(limit: 95)
+        for i in 0...10 { _ = g.update(smoothedCPU: 96, instantCPU: 97, now: t0.addingTimeInterval(Double(i))) }
+        guard case .emergency = g.state else { Issue.record("expected an emergency at limit 95"); return }
+        g.setLimit(100)
+        for i in 11...50 {   // 97 °C is above the new clear level (95): stays on
+            guard case .emergency = g.update(smoothedCPU: 97, instantCPU: 97, now: t0.addingTimeInterval(Double(i))) else {
+                Issue.record("a limit change dropped the emergency at \(i) s"); return
+            }
+        }
+        _ = g.update(smoothedCPU: 95, instantCPU: 95, now: t0.addingTimeInterval(51))
+        #expect(g.update(smoothedCPU: 95, instantCPU: 95, now: t0.addingTimeInterval(81)) == .normal)
+    }
+
+    @Test func higherLimitIgnoresAnM4ProAverageOf100() {
+        // Measured today: the smoothed hottest sensor reaches 99.8 °C under ordinary load.
+        var g = SafetyGovernor(limit: 103)
+        for i in 0..<60 {
+            #expect(g.update(smoothedCPU: 100, instantCPU: 108, now: t0.addingTimeInterval(Double(i))) == .normal)
+        }
+    }
+
+    @Test func emergencyLimitIsValidatedAndDecodedWithDefault() throws {
+        #expect(FanPolicy(emergencyLimit: 95).validated() != nil)
+        #expect(FanPolicy(emergencyLimit: 105).validated() != nil)
+        #expect(FanPolicy(emergencyLimit: 94).validated() == nil)
+        #expect(FanPolicy(emergencyLimit: 106).validated() == nil)
+        #expect(FanPolicy(emergencyLimit: .nan).validated() == nil)
+        #expect(FanPolicy(emergencyLimit: 100.5).validated() == nil)
+        // A policy saved by 0.5.0 has no emergencyLimit key.
+        var old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(FanPolicy())) as! [String: Any]
+        old.removeValue(forKey: "emergencyLimit")
+        let decoded = try JSONDecoder().decode(FanPolicy.self, from: JSONSerialization.data(withJSONObject: old))
+        #expect(decoded.emergencyLimit == 100)
     }
 
     @Test func normalAppleSiliconPeaksDoNotTrigger() {
@@ -250,18 +292,22 @@ import Testing
         #expect(g.update(smoothedCPU: 101, instantCPU: 104, now: t0.addingTimeInterval(8)) == .normal)  // timer restarted
     }
 
-    @Test func clearsOnlyAfterCoolingForAMinute() {
+    @Test func clearsOnlyAfterThirtySecondsFiveBelowTheLimit() {
         var g = SafetyGovernor()
         _ = g.update(smoothedCPU: 95, instantCPU: 111, now: t0.addingTimeInterval(-3))
         _ = g.update(smoothedCPU: 95, instantCPU: 111, now: t0)
-        guard case .emergency = g.update(smoothedCPU: 91, instantCPU: 92, now: t0.addingTimeInterval(1)) else { Issue.record("cleared above 90"); return }
-        guard case .emergency = g.update(smoothedCPU: 89, instantCPU: 89, now: t0.addingTimeInterval(2)) else { Issue.record("cleared too early"); return }
-        guard case .emergency = g.update(smoothedCPU: 89, instantCPU: 89, now: t0.addingTimeInterval(61)) else { Issue.record("cleared too early"); return }
-        #expect(g.update(smoothedCPU: 89, instantCPU: 89, now: t0.addingTimeInterval(62)) == .normal)
+        for i in 1...40 {   // 96 °C: above limit − 5, never clears
+            guard case .emergency = g.update(smoothedCPU: 96, instantCPU: 97, now: t0.addingTimeInterval(Double(i))) else {
+                Issue.record("cleared above 95 °C"); return
+            }
+        }
+        guard case .emergency = g.update(smoothedCPU: 95, instantCPU: 96, now: t0.addingTimeInterval(41)) else { Issue.record("cleared too early"); return }
+        guard case .emergency = g.update(smoothedCPU: 95, instantCPU: 96, now: t0.addingTimeInterval(70)) else { Issue.record("cleared too early"); return }
+        #expect(g.update(smoothedCPU: 95, instantCPU: 96, now: t0.addingTimeInterval(71)) == .normal)
     }
 
     @Test func rawPeakAtLimitKeepsEmergencyEvenWhenAverageIsCool() {
-        // One core stuck at ≥110 °C while the smoothed value is ≤90: the cool-down never starts.
+        // One core stuck at ≥110 °C while the smoothed value is cool: the cool-down never starts.
         var g = SafetyGovernor()
         for i in 0...3 { _ = g.update(smoothedCPU: 85, instantCPU: 112, now: t0.addingTimeInterval(Double(i))) }
         for i in 4...130 {
@@ -271,21 +317,21 @@ import Testing
         }
     }
 
-    @Test func peakDuringCoolDownRestartsTheMinute() {
+    @Test func peakDuringCoolDownRestartsTheCoolDown() {
         var g = SafetyGovernor()
         for i in 0...3 { _ = g.update(smoothedCPU: 95, instantCPU: 111, now: t0.addingTimeInterval(Double(i))) }
-        for i in 4...59 { _ = g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(Double(i))) }
-        // A peak at 57–60 s (the reviewer's scenario) must not let the 60 s mark clear it.
-        for i in 60...64 {
+        for i in 4...32 { _ = g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(Double(i))) }
+        // A peak just before the 30 s mark must not let that mark clear it.
+        for i in 33...37 {
             guard case .emergency = g.update(smoothedCPU: 85, instantCPU: 112, now: t0.addingTimeInterval(Double(i))) else {
                 Issue.record("cleared during a raw peak at \(i) s"); return
             }
         }
-        _ = g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(65))   // cool-down restarts here
-        guard case .emergency = g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(100)) else {
-            Issue.record("cleared less than 60 s after the last peak"); return
+        _ = g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(38))   // cool-down restarts here
+        guard case .emergency = g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(67)) else {
+            Issue.record("cleared less than 30 s after the last peak"); return
         }
-        #expect(g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(125)) == .normal)
+        #expect(g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(68)) == .normal)
     }
 
     @Test func sensorGapDoesNotCountTowardClearing() {
@@ -293,10 +339,14 @@ import Testing
         for i in 0...3 { _ = g.update(smoothedCPU: 95, instantCPU: 111, now: t0.addingTimeInterval(Double(i))) }
         _ = g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(4))
         _ = g.update(smoothedCPU: nil, instantCPU: nil, now: t0.addingTimeInterval(30))   // gap
-        guard case .emergency = g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(70)) else {
-            Issue.record("a read gap counted toward the 60 s cool-down"); return
+        // 4 s → 40 s spans the gap: it must not count, so the cool-down starts again at 40 s.
+        guard case .emergency = g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(40)) else {
+            Issue.record("a read gap counted toward the 30 s cool-down"); return
         }
-        #expect(g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(131)) == .normal)
+        guard case .emergency = g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(69)) else {
+            Issue.record("a read gap counted toward the 30 s cool-down"); return
+        }
+        #expect(g.update(smoothedCPU: 85, instantCPU: 85, now: t0.addingTimeInterval(70)) == .normal)
     }
 
     @Test func missingSensorsBecomeSensorLoss() {
@@ -632,5 +682,7 @@ struct HardwareTests {
         #expect(source.contains("\"no CPU/GPU temperature: macOS keeps control\""))
         #expect(source.contains("\"System Auto (app not connected)\""))
         #expect(source.contains("\"System Auto (macOS reclaimed the fans; retry in "))
+        // The helper applies the user's emergency limit to the governor.
+        #expect(source.contains("governor.setLimit(policy.emergencyLimit)"))
     }
 }

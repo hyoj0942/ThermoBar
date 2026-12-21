@@ -132,11 +132,14 @@ On M4 Pro the P-core maximum reaches 95–104 °C during ordinary work (measured
 so manual settings would keep being overridden. The rules are:
 
 - Signal: the hotter of CPU and GPU (4 s EMA of the hottest sensor, plus the raw peak).
-- Trigger: the EMA stays ≥ 100 °C for 10 s, or the raw peak stays ≥ 110 °C for 3 s. These thresholds stay clear of this Mac's usual peaks (101–106 °C).
+- Trigger: the EMA stays ≥ L for 10 s, or the raw peak stays ≥ L + 10 °C for 3 s. L is the user's emergency limit, `FanPolicy.emergencyLimit`: 95–105 °C, default 100. The helper validates it, and a policy without the field decodes as 100, so old and new app/helper builds interoperate.
+  Why it is adjustable: under ordinary sustained load, the smoothed hottest sensor on this M4 Pro sits at about 92–100 °C (99.8 °C measured on 2026-12-21). With L = 100 the override fired often and then rarely cleared. The upper bound of 105 (115 raw) keeps the override meaningful.
 - Action (default): **pin every fan at maximum RPM (`Mx`).** The principle is that an emergency action never reduces cooling.
   Handing control back to System Auto would slow the fans at the hottest moment whenever the user's target is above the system target (e.g. manual 7000 RPM vs auto about 2500 RPM).
   System Auto release is used only (1) as a fallback when writes fail, and (2) when the user's target is at or below the current system target.
-- Recovery: return to the user's setting after the EMA stays ≤ 90 °C **and** the raw peak stays below 110 °C for 60 s (hysteresis). A raw peak at the limit, or a sensor read gap, restarts the 60 s. Short read gaps do not reset the trigger timers (fail-safe).
+- Recovery: return to the user's setting after the EMA stays ≤ L − 5 °C **and** the raw peak stays below L + 10 °C for 30 s (hysteresis). Until 0.5.0 this was ≤ 90 °C for 60 s, which sustained load rarely allowed. A raw peak at the limit, or a sensor read gap, restarts the 30 s. Short read gaps do not reset the trigger timers (fail-safe). Changing L keeps the current state and timers.
+- Logging: the helper writes `emergency on: <reason>; avg CPU … GPU …, peak …`, `emergency changed after N s: …` (overheat ↔ sensor loss) and `emergency off after N s; …` to `/Library/Logs/ThermoBarHelper.log`, so how often it fires can be measured. A helper that exits during an emergency writes `emergency off: helper exiting`.
+- Compatibility: `HelperConstants.protocolVersion` is 2 from this change. A version-1 helper decodes the policy without `emergencyLimit` and keeps 100 °C. When the connected helper reports version 1, Settings says so and the chart's limit line stays at 100 °C until the helper is reinstalled.
 - If neither a CPU nor a GPU temperature can be read for 5 s, the governor enters a separate sensor-loss state and the helper releases to System Auto, since there is nothing to judge by.
 
 ### Temp Rules mode

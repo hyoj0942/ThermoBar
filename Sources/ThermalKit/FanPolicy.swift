@@ -40,14 +40,33 @@ public struct FanPolicy: Codable, Equatable, Sendable {
     public var rules: [TemperatureRule]
     /// A triggered rule stays on until the temperature drops this far below its threshold.
     public var hysteresis: Double
+    /// Emergency protection: the smoothed CPU/GPU temperature at which every fan goes to maximum.
+    /// The raw-peak limit is this + 10 and the clear level this − 5 (see `SafetyGovernor`).
+    public var emergencyLimit: Double
 
     public init(mode: Mode = .systemAuto, fixedPercent: Double = 50,
-                rules: [TemperatureRule] = FanPolicy.defaultRules, hysteresis: Double = 4) {
+                rules: [TemperatureRule] = FanPolicy.defaultRules, hysteresis: Double = 4,
+                emergencyLimit: Double = FanPolicy.defaultEmergencyLimit) {
         self.mode = mode
         self.fixedPercent = fixedPercent
         self.rules = rules
         self.hysteresis = hysteresis
+        self.emergencyLimit = emergencyLimit
     }
+
+    /// Policies saved or sent before `emergencyLimit` existed decode with the default.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try c.decode(Mode.self, forKey: .mode)
+        fixedPercent = try c.decode(Double.self, forKey: .fixedPercent)
+        rules = try c.decode([TemperatureRule].self, forKey: .rules)
+        hysteresis = try c.decode(Double.self, forKey: .hysteresis)
+        emergencyLimit = try c.decodeIfPresent(Double.self, forKey: .emergencyLimit) ?? Self.defaultEmergencyLimit
+    }
+
+    public static let defaultEmergencyLimit: Double = 100
+    /// Whole degrees only. Above 105 (115 raw) the override would come too late to matter.
+    public static let emergencyLimitRange: ClosedRange<Double> = 95...105
 
     public static let maxRules = 8
     public static let thresholdRange: ClosedRange<Double> = 40...105
@@ -59,6 +78,8 @@ public struct FanPolicy: Codable, Equatable, Sendable {
         let percentOK: (Double) -> Bool = { $0.isFinite && (0...100).contains($0) }
         guard percentOK(fixedPercent),
               hysteresis.isFinite, Self.hysteresisRange.contains(hysteresis),
+              emergencyLimit.isFinite, Self.emergencyLimitRange.contains(emergencyLimit),
+              emergencyLimit == emergencyLimit.rounded(),
               rules.count <= Self.maxRules,
               Set(rules.map(\.id)).count == rules.count,
               rules.allSatisfy({ percentOK($0.percent) && $0.threshold.isFinite && Self.thresholdRange.contains($0.threshold) })
@@ -145,13 +166,14 @@ public struct SafetyGovernor: Sendable {
         case sensorLoss
     }
 
-    public var smoothedLimit: Double = 100
+    public var smoothedLimit: Double = FanPolicy.defaultEmergencyLimit
     public var sustainSeconds: TimeInterval = 10
     /// Raw peak tier: the hottest sensor must stay at or above this for `peakSustainSeconds`.
-    public var instantLimit: Double = 110
+    public var instantLimit: Double = FanPolicy.defaultEmergencyLimit + 10
     public var peakSustainSeconds: TimeInterval = 3
-    public var clearBelow: Double = 90
-    public var clearAfter: TimeInterval = 60
+    /// Clearing: smoothed at or below this, and no raw peak at `instantLimit`, for `clearAfter`.
+    public var clearBelow: Double = FanPolicy.defaultEmergencyLimit - 5
+    public var clearAfter: TimeInterval = 30
     public var sensorLossAfter: TimeInterval = 5
 
     public private(set) var state: State = .normal
@@ -160,7 +182,15 @@ public struct SafetyGovernor: Sendable {
     private var belowSince: Date?
     private var missingSince: Date?
 
-    public init() {}
+    public init(limit: Double = FanPolicy.defaultEmergencyLimit) { setLimit(limit) }
+
+    /// The user's emergency limit (already validated to 95…105): raw peak at limit + 10,
+    /// clear at limit − 5. Timers and state are kept, so a change never drops an emergency.
+    public mutating func setLimit(_ limit: Double) {
+        smoothedLimit = limit
+        instantLimit = limit + 10
+        clearBelow = limit - 5
+    }
 
     /// Forget timers and state, e.g. when the loop stops driving the fans.
     public mutating func reset() {
@@ -203,7 +233,7 @@ public struct SafetyGovernor: Sendable {
 
         if case .emergency = state {
             // Clearing needs the average down AND no raw peak at the limit: a peak still at or
-            // above 110 °C restarts the cool-down timer.
+            // above the raw limit restarts the cool-down timer.
             if smoothed <= clearBelow, instant < instantLimit {
                 belowSince = belowSince ?? now
                 if now.timeIntervalSince(belowSince!) >= clearAfter { state = .normal; belowSince = nil }
