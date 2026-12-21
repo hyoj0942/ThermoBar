@@ -200,7 +200,11 @@ Afterwards Md=0, Ftst=0, and the target RPM dropped back under macOS control.
   about a second (no `Entering Sleep state` entry in `pmset -g log`), so a long sleep has not been observed; the helper path is the same.
 - Lid close with external displays attached does not sleep the Mac (clamshell mode), so it is not a sleep test.
 
-**Not yet done**: release after the app crashes (connection invalidation / lease expiry) observed on hardware, and a long sleep.
+- App crash (`kill -9` on the app in Manual mode): within the same second the helper logged `client disconnected: returning
+  fans to macOS`, both fans read back as released in 0.07 s and showed `mode auto (0)`; after reopening the app,
+  both fans were re-acquired within 6 s.
+
+**Not yet done**: release by lease expiry when the app hangs but keeps its connection, and a long sleep.
 
 - Verified: SMC reads, HID reads, key enumeration, sensor classification (load test) and fan values on M4 Pro + macOS 26.3;
   universal build; running the x86_64 binary under Rosetta; popover rendering (light and dark); unit tests;
