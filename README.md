@@ -115,6 +115,20 @@ blocks the first launch. Open it once, then go to **System Settings → Privacy 
 shasum -a 256 ThermoBar-*.zip
 ```
 
+### Updates
+
+ThermoBar checks GitHub Releases at launch and every 6 hours. Only the request itself is sent, with
+no identifiers. You can turn this off in **Settings → Updates**. When a newer version exists, the
+dashboard offers **Update**, which does the following:
+
+1. Downloads the release zip and its `.sha256`.
+2. Checks the digest, the code signature, the bundle id and the version.
+3. Swaps the app in place and relaunches it. Quitting hands the fans back to macOS first.
+
+Every build has its own code hash, so the helper does not trust the new build. If fan control was
+on, ThermoBar reinstalls the helper right after the relaunch, and macOS asks for your password once.
+The dashboard says so before you click.
+
 ### Build from source
 
 Building it yourself takes about a minute. You need Xcode or the Command Line Tools (Swift 5.9 or

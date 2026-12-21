@@ -117,7 +117,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             monitor: monitor, maxHeight: maxHeight,
             onHeight: { [weak self] in self?.resize(to: $0) },
             onSettings: { [weak self] in self?.openSettings() },
-            onQuit: { [weak self] in self?.quit() }))
+            onQuit: { [weak self] in self?.quit() },
+            onUpdate: { [weak self] in self?.closeMenu { Updater.shared.install() } }))
         host.sizingOptions = []   // the container decides the size; SwiftUI must not fight it
         host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
@@ -152,6 +153,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 container.setFrameSize(NSSize(width: Self.width, height: height))
             }
         }
+    }
+
+    /// Opening the app again (Finder, Spotlight, Launchpad) while it runs: show the dashboard, so
+    /// an accessory app with no window or Dock icon visibly answers. Not during an install: the
+    /// password dialog is in front then.
+    func showDashboardOnReopen() {
+        guard !isMenuOpen, !HelperClient.shared.installing else { return }
+        // Next turn: performClick runs the menu's tracking loop and must not block the reopen event.
+        DispatchQueue.main.async { [weak self] in self?.statusItem.button?.performClick(nil) }
     }
 
     /// Closes the menu, then runs `action` once menu tracking has really ended.
@@ -238,11 +248,12 @@ struct PanelRoot: View {
     let onHeight: (CGFloat) -> Void
     let onSettings: () -> Void
     let onQuit: () -> Void
+    let onUpdate: () -> Void
     @ObservedObject private var settings = AppSettings.shared
 
     var body: some View {
         ScrollView(.vertical) {
-            PopoverView(monitor: monitor, onSettings: onSettings, onQuit: onQuit)
+            PopoverView(monitor: monitor, onSettings: onSettings, onQuit: onQuit, onUpdate: onUpdate)
                 .background(GeometryReader { proxy in
                     Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
                 })

@@ -507,6 +507,62 @@ struct HardwareTests {
 
 // MARK: - Display units and helper text
 
+@Suite struct PrivilegedResultTests {
+    @Test func success() {
+        #expect(ModeSelection.privilegedResult(exitStatus: 0, stderr: "") == .installed)
+    }
+    @Test func cancelInAnyLanguage() {
+        #expect(ModeSelection.privilegedResult(exitStatus: 1, stderr: "6:22: execution error: User canceled. (-128)\n") == .cancelled)
+        #expect(ModeSelection.privilegedResult(exitStatus: 1, stderr: "0:9: execution error: 사용자가 취소했습니다. (-128)") == .cancelled)
+    }
+    @Test func scriptErrorKeepsItsLastLine() {
+        let raw = "0:80: execution error: first\rhelper binary not found in /x (3)\n"
+        #expect(ModeSelection.privilegedResult(exitStatus: 1, stderr: raw) == .failed("helper binary not found in /x"))
+    }
+    @Test func unparseableOutputStillFails() {
+        #expect(ModeSelection.privilegedResult(exitStatus: 1, stderr: "") == .failed("helper command failed (exit 1)"))
+        #expect(ModeSelection.privilegedResult(exitStatus: 2, stderr: "osascript: weird") == .failed("osascript: weird"))
+    }
+}
+
+@Suite struct ReleaseInfoTests {
+    private func json(tag: String = "v0.5.0", prerelease: Bool = false, host: String = "https://github.com/hyoj0942/ThermoBar",
+                      names: [String] = ["ThermoBar-0.5.0.zip", "ThermoBar-0.5.0.zip.sha256"]) -> Data {
+        let assets = names.map { #"{"name":"\#($0)","browser_download_url":"\#(host)/releases/download/\#(tag)/\#($0)"}"# }
+        return Data(#"{"tag_name":"\#(tag)","html_url":"https://github.com/hyoj0942/ThermoBar/releases/tag/\#(tag)","draft":false,"prerelease":\#(prerelease),"assets":[\#(assets.joined(separator: ","))]}"#.utf8)
+    }
+    @Test func parsesLatestRelease() {
+        let r = ReleaseInfo.parse(json(), repository: "hyoj0942/ThermoBar")
+        #expect(r?.version == "0.5.0")
+        #expect(r?.zip.lastPathComponent == "ThermoBar-0.5.0.zip")
+        #expect(r?.checksum.lastPathComponent == "ThermoBar-0.5.0.zip.sha256")
+    }
+    @Test func rejectsWhatItShouldNotTrust() {
+        #expect(ReleaseInfo.parse(json(prerelease: true), repository: "hyoj0942/ThermoBar") == nil)
+        #expect(ReleaseInfo.parse(json(host: "https://evil.example/hyoj0942/ThermoBar"), repository: "hyoj0942/ThermoBar") == nil)
+        #expect(ReleaseInfo.parse(json(names: ["ThermoBar-0.5.0.zip"]), repository: "hyoj0942/ThermoBar") == nil)
+        #expect(ReleaseInfo.parse(json(tag: "nightly"), repository: "hyoj0942/ThermoBar") == nil)
+        #expect(ReleaseInfo.parse(Data("{}".utf8), repository: "hyoj0942/ThermoBar") == nil)
+    }
+    @Test func versionOrder() {
+        #expect(ReleaseInfo.isNewer("0.4.1", than: "0.4.0"))
+        #expect(ReleaseInfo.isNewer("0.10.0", than: "0.9.9"))
+        #expect(ReleaseInfo.isNewer("1.0", than: "0.9.9"))
+        #expect(!ReleaseInfo.isNewer("0.4.0", than: "0.4.0"))
+        #expect(!ReleaseInfo.isNewer("0.4", than: "0.4.0"))
+        #expect(!ReleaseInfo.isNewer("0.3.9", than: "0.4.0"))
+        #expect(!ReleaseInfo.isNewer("0.5.0-beta", than: "0.4.0"))
+        #expect(!ReleaseInfo.isNewer("0.5.0", than: "dev"))
+    }
+    @Test func checksumLine() {
+        let hex = String(repeating: "aB", count: 32)
+        #expect(ReleaseInfo.expectedDigest(in: "\(hex)  ThermoBar-0.5.0.zip\n", for: "ThermoBar-0.5.0.zip") == hex.lowercased())
+        #expect(ReleaseInfo.expectedDigest(in: "\(hex) *ThermoBar-0.5.0.zip", for: "ThermoBar-0.5.0.zip") == hex.lowercased())
+        #expect(ReleaseInfo.expectedDigest(in: "\(hex)  other.zip", for: "ThermoBar-0.5.0.zip") == nil)
+        #expect(ReleaseInfo.expectedDigest(in: "abc  ThermoBar-0.5.0.zip", for: "ThermoBar-0.5.0.zip") == nil)
+    }
+}
+
 @Suite struct DisplayFormatTests {
     @Test func fahrenheitConversion() {
         #expect(TemperatureUnit.fahrenheit.value(100) == 212)

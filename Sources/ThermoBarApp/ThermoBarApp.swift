@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = HelperClient.shared   // connect at launch so a saved Manual/Rules policy applies without opening the panel
             let controller = StatusItemController(monitor: ThermalMonitor())
             statusItem = controller
+            if !CommandLine.arguments.contains("--selftest-menu") { Updater.shared.start() }
             if CommandLine.arguments.contains("--selftest-menu") {
                 controller.runMenuSelfTest { result in
                     print(result)
@@ -18,6 +19,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     exit(result.hasPrefix("PASS") ? 0 : 1)
                 }
             }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MainActor.assumeIsolated { statusItem?.showDashboardOnReopen() }
+        return false
+    }
+
+    /// While the password dialog or the install script runs, quitting waits for it: killing
+    /// osascript after the password was accepted could leave the root script half done.
+    /// Cancelling the dialog ends the wait at once.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            let helper = HelperClient.shared
+            guard helper.isRunningPrivileged else { return .terminateNow }
+            helper.quitWhenPrivilegedFinishes = true
+            return .terminateLater
         }
     }
 
@@ -34,6 +52,9 @@ struct ThermoBarApp: App {
     init() {
         // No Dock icon even when run as a bare executable (the bundle also sets LSUIElement).
         NSApplication.shared.setActivationPolicy(.accessory)
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-update") {
+            MainActor.assumeIsolated { Updater.runSelfTest(Array(CommandLine.arguments.dropFirst(i + 1))) }
+        }
         PreviewRenderer.runIfRequested()
     }
 

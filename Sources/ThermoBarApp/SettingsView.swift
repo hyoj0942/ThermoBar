@@ -34,6 +34,7 @@ final class SettingsWindowController {
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var helper = HelperClient.shared
+    @ObservedObject private var updater = Updater.shared
 
     var body: some View {
         Form {
@@ -83,6 +84,32 @@ struct SettingsView: View {
             } footer: {
                 Text(helper.isInstalled ? tr("Removing the helper hands the fans back to macOS.")
                                         : tr("It installs when you first choose Manual or Temp Rules; macOS asks for your password once."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(tr("Check for updates automatically"), isOn: $settings.checkForUpdates)
+                HStack {
+                    Button(tr("Check Now")) { updater.check(userInitiated: true) }
+                        .disabled(updater.isBusy)
+                    if updater.phase == .checking { ProgressView().controlSize(.small) }
+                    Spacer()
+                    if let release = updater.available {
+                        Button(tr("Update")) { updater.install() }.disabled(updater.isBusy || updater.blockedByHelper)
+                            .help(release.page.absoluteString)
+                    }
+                }
+                if let result = updater.checkResult {
+                    Text(result).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if case .failed(let why) = updater.phase {
+                    Text(why).font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } header: {
+                Text(tr("Updates"))
+            } footer: {
+                Text(tr("Checks GitHub at launch and every 6 hours. Nothing is sent but the request itself."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section(tr("About")) {

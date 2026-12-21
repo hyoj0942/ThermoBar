@@ -129,15 +129,32 @@ public final class ThermalSampler {
         }
 
         if let smc {
-            if let count = smc.number("FNum") {
-                self.fanAvailability = count >= 1 ? .present(Int(count)) : .none
-            } else {
-                self.fanAvailability = .unknown("FNum unreadable")
-            }
+            self.fanAvailability = Self.fanAvailability(smc)
         } else {
             self.fanAvailability = .unknown(error ?? "SMC unavailable")
         }
         self.hasModeKey = smc?.readIfPresent("F0Md") != nil
+    }
+
+    /// A missing `FNum` with no fan-0 speed key means a fanless Mac (MacBook Air), not an error.
+    /// Any other failure keeps the SMC's own reason, so a report from an untested Mac says why.
+    static func fanAvailability(_ smc: SMCConnection) -> FanAvailability {
+        do {
+            let value = try smc.read("FNum")
+            guard let count = value.number else { return .unknown("FNum has unexpected type \(value.info.type)") }
+            return count >= 1 ? .present(Int(count)) : .none
+        } catch SMCError.keyNotFound {
+            do {
+                _ = try smc.read("F0Ac")
+                return .unknown("FNum missing, but F0Ac present")
+            } catch SMCError.keyNotFound {
+                return .none
+            } catch {
+                return .unknown("FNum missing, F0Ac unreadable: \(error)")
+            }
+        } catch {
+            return .unknown("FNum unreadable: \(error)")
+        }
     }
 
     public var temperatureKeyCount: Int { temperatureKeys.count }

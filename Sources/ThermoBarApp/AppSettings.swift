@@ -43,11 +43,16 @@ final class AppSettings: ObservableObject {
     @Published var menuBarStyle: MenuBarStyle {
         didSet { save(menuBarStyle.rawValue, Keys.menuBarStyle) }
     }
+    /// Look for a new release on GitHub at launch and every 6 hours.
+    @Published var checkForUpdates: Bool {
+        didSet { if persists { UserDefaults.standard.set(checkForUpdates, forKey: Keys.checkForUpdates) } }
+    }
 
     private enum Keys {
         static let language = "language"
         static let unit = "temperatureUnit"
         static let menuBarStyle = MenuBarStyle.defaultsKey
+        static let checkForUpdates = "checkForUpdates"
     }
     private let persists: Bool
 
@@ -58,6 +63,7 @@ final class AppSettings: ObservableObject {
         language = defaults.string(forKey: Keys.language).flatMap(AppLanguage.init(rawValue:)) ?? .system
         unit = defaults.string(forKey: Keys.unit).flatMap(TemperatureUnit.init(rawValue:)) ?? .celsius
         menuBarStyle = defaults.string(forKey: Keys.menuBarStyle).flatMap(MenuBarStyle.init(rawValue:)) ?? .sparkline
+        checkForUpdates = defaults.object(forKey: Keys.checkForUpdates) as? Bool ?? true
         // Preview-only overrides: --lang en|ko, --unit c|f (not saved).
         if !persists {
             if let i = args.firstIndex(of: "--lang"), i + 1 < args.count {
@@ -137,7 +143,31 @@ private let koreanStrings: [String: String] = [
     "Reading sensors…": "센서 읽는 중…",
 
     // Fans and control
-    "No fans detected (FNum = 0). Monitoring only.": "팬이 없습니다 (FNum = 0). 온도만 표시합니다.",
+    "No fans detected. Monitoring only.": "팬이 없습니다. 온도만 표시합니다.",
+    "ThermoBar %@ is available.": "ThermoBar %@ 버전이 나왔습니다.",
+    "ThermoBar %@ is available": "ThermoBar %@ 업데이트",
+    "Update": "업데이트",
+    "Downloading the update…": "업데이트를 내려받는 중…",
+    "Couldn't check for updates: %@": "업데이트를 확인하지 못했습니다: %@",
+    "ThermoBar is up to date.": "최신 버전입니다.",
+    "Move ThermoBar.app to the Applications folder, open it from there, then try again.": "ThermoBar.app을 응용 프로그램 폴더로 옮기고 거기서 연 뒤 다시 시도하세요.",
+    "ThermoBar can't replace itself in %@. Download the update from GitHub instead.": "%@ 안의 ThermoBar를 바꿀 권한이 없습니다. GitHub에서 직접 내려받으세요.",
+    "Update failed: %@": "업데이트 실패: %@",
+    "Updated. Open ThermoBar again to finish.": "업데이트했습니다. ThermoBar를 다시 열어 주세요.",
+    "After the update, macOS asks for your password once to reconnect the fan helper.": "업데이트 후 팬 헬퍼를 다시 연결하려고 암호를 한 번 묻습니다.",
+    "Updates": "업데이트",
+    "Finish setting up the fan helper, then update again.": "팬 헬퍼 설정을 마친 뒤 다시 업데이트하세요.",
+    "no usable release was found": "쓸 수 있는 릴리스가 없습니다",
+    "the server answered HTTP %@": "서버 응답 HTTP %@",
+    "the checksum file does not list %@": "체크섬 파일에 %@ 항목이 없습니다",
+    "checksum mismatch": "체크섬이 일치하지 않습니다",
+    "the downloaded app is not ThermoBar %@": "내려받은 앱이 ThermoBar %@이 아닙니다",
+    "download timed out": "다운로드 시간이 초과되었습니다",
+    "could not unzip the update": "업데이트 압축을 풀지 못했습니다",
+    "the update's code signature is not valid": "업데이트의 코드 서명이 올바르지 않습니다",
+    "Check for updates automatically": "업데이트 자동 확인",
+    "Check Now": "지금 확인",
+    "Checks GitHub at launch and every 6 hours. Nothing is sent but the request itself.": "실행할 때와 6시간마다 GitHub를 확인합니다. 요청 외에 아무것도 보내지 않습니다.",
     "Fan state unavailable (%@). Fan control is disabled.": "팬 상태를 읽을 수 없습니다 (%@). 팬 제어를 사용할 수 없습니다.",
     "Mode": "모드",
     "Manual and Temp Rules can only make the fans faster than macOS would, never quieter.":

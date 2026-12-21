@@ -147,11 +147,9 @@ final class HelperClient: ObservableObject {
             notice = nil
             pendingMode = mode
             installing = true
-            // One frame for the picker and spinner; then the password dialog and the install
-            // script run on the main thread (NSAppleScript is main-thread only), freezing the UI
-            // for a few seconds.
             // Main queue on purpose: it waits until the menu bar dashboard has closed (it closes
             // itself when `installing` turns true), so the password dialog never opens inside it.
+            // The dialog and the install script then run in a child process; the app stays responsive.
             DispatchQueue.main.async { [weak self] in self?.runInstallForPendingMode() }
         case .awaitConnection(let mode):
             notice = nil
@@ -169,13 +167,15 @@ final class HelperClient: ObservableObject {
     private func runInstallForPendingMode() {
         guard let mode = pendingMode else { installing = false; return }
         if isPreview, case .some(.none) = simulatedInstall { return }   // preview: dialog "still open"
-        let result = runInstall()
-        installing = false
-        switch result {
-        case .installed:
-            perform(.awaitConnection(mode))   // keep showing the pick until the helper answers
-        case .cancelled, .failed:
-            perform(ModeSelection.installFinished(result, requested: mode))
+        runInstall { [weak self] result in
+            guard let self else { return }
+            self.installing = false
+            switch result {
+            case .installed:
+                self.perform(.awaitConnection(mode))   // keep showing the pick until the helper answers
+            case .cancelled, .failed:
+                self.perform(ModeSelection.installFinished(result, requested: mode))
+            }
         }
     }
 
@@ -235,6 +235,9 @@ final class HelperClient: ObservableObject {
                 self.status = nil
                 if !self.isInstalled {
                     self.state = .notInstalled
+                } else if self.privilegedProcess != nil {
+                    // The install/remove script stops the helper on purpose; finishPrivileged reconnects.
+                    self.state = .connecting
                 } else if wasConnected {
                     self.connect()   // helper restarted (KeepAlive, wake): try again at once, no reinstall
                 } else {
@@ -358,13 +361,15 @@ final class HelperClient: ObservableObject {
         guard !installing, pendingMode == nil else { return }
         installing = true
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            switch self.runInstall() {
-            case .failed(let why): self.notice = .reinstallFailed(why)
-            case .installed: self.notice = nil   // the mode carries over once it reconnects
-            case .cancelled: break               // nothing changed
+            self?.runInstall { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .failed(let why): self.notice = .reinstallFailed(why)
+                case .installed: self.notice = nil   // the mode carries over once it reconnects
+                case .cancelled: break               // nothing changed
+                }
+                self.installing = false
             }
-            self.installing = false
         }
     }
 
@@ -376,16 +381,19 @@ final class HelperClient: ObservableObject {
         // Next turn, like reinstall(): Settings redraws with the buttons disabled first.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            switch self.runPrivileged("\(self.quote(script)) uninstall", prompt: tr("ThermoBar wants to remove its fan helper.")) {
-            case .installed:   // removed; stopping the helper already handed the fans back to macOS
-                self.policy.mode = .systemAuto
-                self.notice = nil
-            case .cancelled:
-                break           // nothing changed: the helper and the mode stay
-            case .failed(let why):
-                self.notice = .removeFailed(why)
+            self.runPrivileged("\(self.quote(script)) uninstall", prompt: tr("ThermoBar wants to remove its fan helper.")) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .installed:   // removed; stopping the helper already handed the fans back to macOS
+                    self.policy.mode = .systemAuto
+                    self.notice = nil
+                case .cancelled:
+                    break           // nothing changed: the helper and the mode stay
+                case .failed(let why):
+                    self.notice = .removeFailed(why)
+                }
+                self.installing = false
             }
-            self.installing = false
         }
     }
 
@@ -399,43 +407,94 @@ final class HelperClient: ObservableObject {
         simulatedInstall = .some(result)
     }
 
-    private func runInstall() -> ModeSelection.InstallResult {
+    private func runInstall(_ completion: @escaping (ModeSelection.InstallResult) -> Void) {
         installAttempts += 1
-        if isPreview { return (simulatedInstall ?? nil) ?? .cancelled }   // previews never run the real installer
+        if isPreview { completion((simulatedInstall ?? nil) ?? .cancelled); return }   // previews never run the real installer
         guard let script = Bundle.main.path(forResource: "helper-tool", ofType: "sh") else {
-            return .failed("helper-tool.sh missing from the app bundle")
+            completion(.failed("helper-tool.sh missing from the app bundle"))
+            return
         }
-        return runPrivileged("\(quote(script)) install \(quote(Bundle.main.bundlePath))",
-                             prompt: tr("ThermoBar needs your password once to install its fan helper, a small system service that sets fan speeds."))
+        runPrivileged("\(quote(script)) install \(quote(Bundle.main.bundlePath))",
+                      prompt: tr("ThermoBar needs your password once to install its fan helper, a small system service that sets fan speeds."),
+                      completion: completion)
     }
 
-    /// Runs in-process so macOS names ThermoBar in the password dialog. The dialog is modal.
-    private func runPrivileged(_ command: String, prompt: String) -> ModeSelection.InstallResult {
+    /// The osascript child of a password dialog or install script still running.
+    private var privilegedProcess: Process?
+
+    /// Runs `command` as root through the standard administrator dialog, in a child `osascript`
+    /// process. The dialog belongs to SecurityAgent, which comes to the front and takes the keyboard
+    /// by itself (measured), and the main thread stays free: Finder can still reopen the app and the
+    /// menu bar keeps updating while the user types. `completion` runs on the main thread, also
+    /// while a menu is tracking.
+    private func runPrivileged(_ command: String, prompt: String,
+                               completion: @escaping (ModeSelection.InstallResult) -> Void) {
         func escape(_ text: String) -> String {
             text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         }
         let source = "do shell script \"\(escape(command))\" with prompt \"\(escape(prompt))\" with administrator privileges"
-        // The password dialog takes keyboard input only if this app is active. A menu bar
-        // (accessory) app is not, after its menu closes: activate first and let activation land.
-        NSApp.activate(ignoringOtherApps: true)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        var error: NSDictionary?
-        NSAppleScript(source: source)?.executeAndReturnError(&error)
-        let result: ModeSelection.InstallResult
-        if let error {
-            let number = error[NSAppleScript.errorNumber] as? Int ?? 1
-            let text = error[NSAppleScript.errorMessage] as? String ?? "helper command failed"
-            result = number == -128 ? .cancelled : .failed(ModeSelection.shortReason(text))
-        } else {
-            result = .installed
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", source]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        let errors = Pipe()
+        process.standardError = errors
+        // Drain stderr on its own thread until EOF, so the pipe never fills and stalls the child;
+        // the termination handler waits for it, so no bytes are lost to a race.
+        let collected = LockedData()
+        let drained = DispatchSemaphore(value: 0)
+        process.terminationHandler = { [weak self] finished in
+            _ = drained.wait(timeout: .now() + 2)
+            let status = finished.terminationStatus
+            let text = String(decoding: collected.value, as: UTF8.self)
+            MainRunLoop.perform {
+                MainActor.assumeIsolated {
+                    self?.finishPrivileged(ModeSelection.privilegedResult(exitStatus: status, stderr: text),
+                                           completion: completion)
+                }
+            }
+        }
+        do {
+            try process.run()
+            privilegedProcess = process
+            let reader = errors.fileHandleForReading
+            DispatchQueue.global(qos: .utility).async {
+                collected.append(reader.readDataToEndOfFile())
+                drained.signal()
+            }
+        } catch {
+            completion(.failed("could not start osascript: \(error.localizedDescription)"))
+        }
+    }
+
+    /// Quit asked while the dialog or script runs: answered when it finishes (see AppDelegate).
+    var isRunningPrivileged: Bool { privilegedProcess != nil }
+    var quitWhenPrivilegedFinishes = false
+
+    private func finishPrivileged(_ result: ModeSelection.InstallResult,
+                                  completion: (ModeSelection.InstallResult) -> Void) {
+        privilegedProcess = nil
+        if quitWhenPrivilegedFinishes {
+            // Let the root script finish rather than orphan it; then complete the deferred quit.
+            NSApp.reply(toApplicationShouldTerminate: true)
+            return
         }
         if result != .cancelled {   // cancelled: nothing changed, keep the live connection
             connection?.invalidate()
             connection = nil
             refreshInstallState()
         }
-        return result
+        completion(result)
     }
 
     private func quote(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+}
+
+/// stderr bytes gathered from the pipe's reader thread and the termination handler.
+private final class LockedData: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    func append(_ more: Data) { lock.lock(); data.append(more); lock.unlock() }
+    var value: Data { lock.lock(); defer { lock.unlock() }; return data }
 }

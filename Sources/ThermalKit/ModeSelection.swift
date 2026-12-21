@@ -61,6 +61,23 @@ public enum ModeSelection {
     }
 
     /// AppleScript's error text is the script's whole stderr; keep one short line for the notice.
+    /// Result of `/usr/bin/osascript -e 'do shell script … with administrator privileges'`.
+    /// Errors arrive on stderr as `0:80: execution error: <script stderr> (<number>)`;
+    /// -128 is the user cancelling the password dialog.
+    public static func privilegedResult(exitStatus: Int32, stderr: String) -> InstallResult {
+        if exitStatus == 0 { return .installed }
+        var text = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        var number: Int?
+        if let open = text.range(of: " (", options: .backwards), text.hasSuffix(")"),
+           let value = Int(text[open.upperBound..<text.index(before: text.endIndex)]) {
+            number = value
+            text = String(text[..<open.lowerBound])
+        }
+        if number == -128 { return .cancelled }
+        if let marker = text.range(of: "execution error: ") { text = String(text[marker.upperBound...]) }
+        return .failed(shortReason(text.isEmpty ? "helper command failed (exit \(exitStatus))" : text))
+    }
+
     public static func shortReason(_ errorMessage: String, limit: Int = 90) -> String {
         let line = errorMessage.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }

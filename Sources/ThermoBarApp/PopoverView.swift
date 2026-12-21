@@ -18,12 +18,15 @@ struct PopoverView: View {
     @ObservedObject private var settings = AppSettings.shared
     @State private var expanded: Set<SensorCategory>
     private let previewHover: Double?
+    @ObservedObject private var updater = Updater.shared
     private let onSettings: (() -> Void)?
     private let onQuit: (() -> Void)?
+    private let onUpdate: (() -> Void)?
 
     init(monitor: ThermalMonitor, initiallyExpanded: Set<SensorCategory> = [], previewHover: Double? = nil,
-         onSettings: (() -> Void)? = nil, onQuit: (() -> Void)? = nil) {
+         onSettings: (() -> Void)? = nil, onQuit: (() -> Void)? = nil, onUpdate: (() -> Void)? = nil) {
         self.onQuit = onQuit
+        self.onUpdate = onUpdate
         self.monitor = monitor
         _expanded = State(initialValue: initiallyExpanded)
         self.previewHover = previewHover
@@ -46,6 +49,7 @@ struct PopoverView: View {
                 ProgressView(tr("Reading sensors…")).frame(maxWidth: .infinity)
             }
             Divider()
+            updateRow
             footer
         }
         .padding(14)
@@ -58,7 +62,7 @@ struct PopoverView: View {
     private func fanSection(_ s: ThermalSnapshot) -> some View {
         switch s.fanAvailability {
         case .none:
-            Label(tr("No fans detected (FNum = 0). Monitoring only."), systemImage: "fanblades.slash")
+            Label(tr("No fans detected. Monitoring only."), systemImage: "fanblades.slash")
                 .font(.callout).foregroundStyle(.secondary)
         case .unknown(let reason):
             Label(tr("Fan state unavailable (%@). Fan control is disabled.", reason), systemImage: "exclamationmark.triangle")
@@ -329,6 +333,37 @@ struct PopoverView: View {
                 Spacer()
                 Text(hottest == nil ? "—" : tr("max %@", unit.degrees(hottest))).monospacedDigit()
                     .foregroundStyle(color(for: hottest))
+            }
+            .font(.callout)
+        }
+    }
+
+    // MARK: Update
+
+    @ViewBuilder
+    private var updateRow: some View {
+        if let release = updater.available {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Label(tr("ThermoBar %@ is available", release.version), systemImage: "arrow.down.circle")
+                    Spacer()
+                    if updater.phase == .downloading {
+                        ProgressView().controlSize(.small)
+                        Text(tr("Downloading the update…")).foregroundStyle(.secondary)
+                    } else {
+                        Button(tr("Update")) { onUpdate?() }
+                            .disabled(updater.isBusy || updater.blockedByHelper)
+                    }
+                }
+                if helper.isInstalled, helper.policy.mode != .systemAuto {
+                    Text(tr("After the update, macOS asks for your password once to reconnect the fan helper."))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if case .failed(let why) = updater.phase {
+                    Text(why).font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .font(.callout)
         }
