@@ -100,11 +100,25 @@ read-only and need no `sudo`:
 
 Did fan control work on your Mac? Say so in the issue.
 
-## Install (build from source)
+## Install
 
-There is no notarized download yet. You build it yourself, which takes about a minute.
+### Download
 
-You need Xcode or the Command Line Tools (Swift 5.9 or later).
+Get `ThermoBar-<version>.zip` from [Releases](https://github.com/hyoj0942/ThermoBar/releases). Unzip it,
+move `ThermoBar.app` to `/Applications`, and open it.
+
+The app is signed ad hoc, not notarized (there is no Apple Developer ID behind it yet), so macOS
+blocks the first launch. Open it once, then go to **System Settings → Privacy & Security** and click
+**Open Anyway**. Each release lists the zip's SHA-256 so you can check what you downloaded:
+
+```bash
+shasum -a 256 ThermoBar-*.zip
+```
+
+### Build from source
+
+Building it yourself takes about a minute. You need Xcode or the Command Line Tools (Swift 5.9 or
+later).
 
 ```bash
 git clone https://github.com/hyoj0942/ThermoBar.git
