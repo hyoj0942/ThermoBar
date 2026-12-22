@@ -53,6 +53,8 @@ F keys with the writable bit (0x40): `F%dTg`, `F%dMd`, `Ftst`, `FBAD`, `FOFC`. F
 **`F%dMn` is not writable**, so overriding the minimum RPM does not work on M4.
 `F%dMd` values: 0 auto, 1 forced, 3 system (managed by thermalmonitord). The UI shows both 0 and 3 as automatic.
 
+M5 spelling: on an M5 Max (Mac17,6) the mode keys are `F0md`/`F1md` (lowercase, writable, value 0) and `F0Md` returns key-not-found (0x84); `Ftst` does not exist. SMC keys are case-sensitive, so `FanModeKey.detect` probes fan 0 for `F0Md` first, then `F0md`, once at startup. The sampler, `FanController` and crash recovery all build keys through the detected `FanModeKey`. Everything written here as `F%dMd` means "the detected spelling"; the 0/1/3 value table above is measured on M4 Pro only (M5: 0 observed, 1 per public reports). If detection fails, crash detection (`isDirty`) still checks both spellings. Without `Ftst` the acquire is the direct `md=1` write only; if it does not latch within 1.5 s, the controller reports a timeout and backs off as on other Macs. `tbctl status`/`fans` and `tbctl fan-test` print the detected pattern (e.g. `mode key F%dmd`), and `HelperStatus.controlStyle` carries it.
+
 ## Temperature sensor module
 
 Apple Silicon uses two sources together.

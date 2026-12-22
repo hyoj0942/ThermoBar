@@ -71,6 +71,15 @@ public final class SMCConnection {
         try? read(key)
     }
 
+    /// True when the key reads within a few attempts; a single transient failure is not absence.
+    public func isPresent(_ key: FourCC, attempts: Int = 5) -> Bool {
+        for attempt in 0..<attempts {
+            if readIfPresent(key) != nil { return true }
+            if attempt < attempts - 1 { Thread.sleep(forTimeInterval: 0.02) }
+        }
+        return false
+    }
+
     public func number(_ key: FourCC) -> Double? {
         readIfPresent(key)?.number
     }

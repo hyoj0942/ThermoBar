@@ -176,7 +176,9 @@ public final class ControlLoop {
     public func status() -> HelperStatus {
         let style: String
         switch controller.style {
-        case .modeKey(let hasFtst): style = hasFtst ? "mode key + Ftst" : "mode key"
+        case .modeKey(let hasFtst):
+            let key = controller.modeKey?.pattern ?? "mode key"
+            style = hasFtst ? "\(key) + Ftst" : key
         case .forceMask: style = "FS! mask"
         case .unsupported(let why): style = "unsupported: \(why)"
         }

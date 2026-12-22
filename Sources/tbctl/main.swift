@@ -32,7 +32,7 @@ func pad(_ s: String, _ width: Int) -> String {
     s.count >= width ? s : s + String(repeating: " ", count: width - s.count)
 }
 
-func printFans(_ snapshot: ThermalSnapshot) {
+func printFans(_ snapshot: ThermalSnapshot, modeKey: FanModeKey?) {
     switch snapshot.fanAvailability {
     case .unknown(let reason):
         print("Fans: unknown (\(reason)) → fan control stays disabled")
@@ -45,7 +45,7 @@ func printFans(_ snapshot: ThermalSnapshot) {
     }
     let ftst = snapshot.fanTestFlag.map(String.init) ?? "absent"
     func rpm(_ v: Double?) -> String { v.map { String(format: "%5.0f", $0) } ?? "    ?" }
-    print("Fans: \(snapshot.fans.count)   Ftst=\(ftst)")
+    print("Fans: \(snapshot.fans.count)   Ftst=\(ftst)   mode key \(modeKey?.pattern ?? "none")")
     for fan in snapshot.fans {
         print("  Fan \(fan.id)  current \(rpm(fan.currentRPM)) rpm   min \(rpm(fan.minRPM))   max \(rpm(fan.maxRPM))   target \(rpm(fan.targetRPM))   mode \(fan.mode) (\(fan.mode.rawValue))")
     }
@@ -54,7 +54,7 @@ func printFans(_ snapshot: ThermalSnapshot) {
 func printStatus(_ snapshot: ThermalSnapshot, sampler: ThermalSampler) {
     print("Model \(snapshot.model)  platform \(snapshot.platform.rawValue)  SMC temperature keys \(sampler.temperatureKeyCount)  valid sensors now \(snapshot.sensors.count)")
     print("CPU \(fmt(snapshot.cpuCelsius))   GPU \(fmt(snapshot.gpuCelsius))")
-    printFans(snapshot)
+    printFans(snapshot, modeKey: sampler.modeKey)
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -78,7 +78,8 @@ do {
         }
 
     case "fans":
-        printFans(ThermalSampler().sample())
+        let sampler = ThermalSampler()
+        printFans(sampler.sample(), modeKey: sampler.modeKey)
 
     case "watch":
         let interval = args.count > 1 ? (Double(args[1]) ?? 2) : 2
@@ -148,7 +149,7 @@ func runFanTest(rpm: Double, seconds: Double) throws {
     let controller = FanController(smc: try SMCConnection())
     let start = Date()
     controller.log = { print(String(format: "[%5.1fs] ", Date().timeIntervalSince(start)) + $0) }
-    print("style \(controller.style), fans \(controller.fanCount), limits \(controller.limits.map { "\(Int($0.min))…\(Int($0.max))" })")
+    print("style \(controller.style), mode key \(controller.modeKey?.pattern ?? "none"), fans \(controller.fanCount), limits \(controller.limits.map { "\(Int($0.min))…\(Int($0.max))" })")
     guard controller.fanCount > 0 else { print("no fans"); return }
 
     // Ctrl-C / SIGTERM / SIGHUP / SIGQUIT: stop the test loop (and any acquire wait) within
