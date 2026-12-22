@@ -686,3 +686,31 @@ struct HardwareTests {
         #expect(source.contains("governor.setLimit(policy.emergencyLimit)"))
     }
 }
+
+@Suite struct FanModeKeyTests {
+    @Test func detectsEachSpelling() {
+        #expect(FanModeKey.detect { $0 == "F0Md" } == .upper)
+        #expect(FanModeKey.detect { $0 == "F0md" } == .lower)   // M5: F0md / F1md, no F0Md
+        #expect(FanModeKey.detect { $0 == "F0Md" || $0 == "F0md" } == .upper)   // existing path wins
+        #expect(FanModeKey.detect { _ in false } == nil)
+        #expect(FanModeKey.detect { $0 == "F1md" } == nil)   // decided by fan 0
+    }
+
+    @Test func buildsPerFanKeys() {
+        #expect(FanModeKey.lower.key(1) == "F1md")
+        #expect(FanModeKey.upper.key(0) == "F0Md")
+        #expect(FanModeKey.lower.pattern == "F%dmd")
+    }
+
+    @Test func noHardCodedModeKeySpelling() throws {
+        // Every fan mode read and write must go through FanModeKey, or M5 Macs break again.
+        let root = #filePath.replacingOccurrences(of: "Tests/ThermalKitTests/ThermalKitTests.swift", with: "")
+        let files = (FileManager.default.enumerator(atPath: root + "Sources")?.allObjects as? [String] ?? [])
+            .filter { $0.hasSuffix(".swift") && !$0.hasSuffix("FanModeKey.swift") }
+        #expect(files.count > 10)
+        for file in files {
+            let source = try String(contentsOfFile: root + "Sources/" + file, encoding: .utf8)
+            #expect(!source.contains("Md\")") && !source.contains("F0Md"), "\(file) spells the mode key directly")
+        }
+    }
+}

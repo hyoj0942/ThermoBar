@@ -355,7 +355,7 @@ final class HelperClient: ObservableObject {
         connection = nil
         state = .connected
         policy.mode = mode
-        status = HelperStatus(protocolVersion: HelperConstants.protocolVersion, controlStyle: "mode key + Ftst", policyMode: mode,
+        status = HelperStatus(protocolVersion: HelperConstants.protocolVersion, controlStyle: "F%dMd + Ftst", policyMode: mode,
                               decision: mode == .rules ? "CPU ≥ 80° → 40%" : mode == .fixed ? "manual \(Int(policy.fixedPercent))%" : "System Auto",
                               emergency: nil, lostControlUntil: nil, lastError: nil,
                               fans: [.init(id: 0, held: mode != .systemAuto, targetRPM: 4521),

@@ -14,6 +14,8 @@ public final class CancelFlag: @unchecked Sendable {
 /// (except `cancel`, which any thread may set).
 ///
 /// Sequences (see ARCHITECTURE.md):
+/// `Md` below is the fan mode key: `F%dMd`, or `F%dmd` on M5 (see `FanModeKey`).
+///
 /// - acquire:  record system Tg → Md=1 directly → else Ftst=1, wait, retry Md=1 (≤ 10 s, cancellable)
 /// - hold:     write Tg only while Md==1 (and Ftst still set if we set it); else release that fan
 /// - release:  for every fan Tg = recorded system value (≥ Mn) → Md=0; then Ftst=0 once no fan
@@ -68,9 +70,11 @@ public final class FanController {
     private var pendingRelease: [Int: Date] = [:]
     private var ftstSetByUs = false
     /// Which keys a release writes, fixed at startup (a failed read must never change the branch).
-    private enum ReleaseKeys { case modeKey, forceMask, none }
+    private enum ReleaseKeys { case modeKey(FanModeKey), forceMask, none }
     private let releaseKeys: ReleaseKeys
     private let hasFtstKey: Bool
+    /// The fan mode key's spelling, fixed at startup; nil when the Mac has none.
+    public let modeKey: FanModeKey?
     /// Fans force-recovered without a known system target: until macOS has driven them for a few
     /// seconds after the release is confirmed, their Tg is a leftover, not a system value.
     private var leftoverTargetUntil: [Int: Date] = [:]
@@ -82,14 +86,9 @@ public final class FanController {
 
     public init(smc: SMCConnection) {
         self.smc = smc
-        func present(_ key: FourCC) -> Bool {
-            for _ in 0..<5 {
-                if smc.readIfPresent(key) != nil { return true }
-                Thread.sleep(forTimeInterval: 0.02)
-            }
-            return false
-        }
-        releaseKeys = present("F0Md") ? .modeKey : present("FS! ") ? .forceMask : .none
+        func present(_ key: FourCC) -> Bool { smc.isPresent(key) }
+        modeKey = FanModeKey.detect(present)
+        if let modeKey { releaseKeys = .modeKey(modeKey) } else { releaseKeys = present("FS! ") ? .forceMask : .none }
         hasFtstKey = present("Ftst")
         // Read the fan inventory carefully: a wrong limit would turn into a wrong RPM.
         func stable(_ key: FourCC) -> Double? {
@@ -101,7 +100,9 @@ public final class FanController {
         }
         guard let count = stable("FNum").map({ Int($0) }) else {
             // Keep a fan count for recovery even when FNum is unreadable: probe mode keys directly.
-            fanCount = (0..<10).filter { smc.readIfPresent(FourCC("F\($0)Md")) != nil }.count
+            fanCount = (0..<10).filter { fan in
+                FanModeKey.allCases.contains { smc.readIfPresent($0.key(fan)) != nil }
+            }.count
             limits = []
             style = .unsupported("FNum unreadable")
             return
@@ -142,7 +143,7 @@ public final class FanController {
 
     /// 1 = forced/manual, 0 = automatic (3 "system" counts as automatic), nil = unreadable.
     public func mode(_ fan: Int) -> Int? {
-        if let raw = smc.number(FourCC("F\(fan)Md")) { return Int(raw) == 1 ? 1 : 0 }
+        if let modeKey, let raw = smc.number(modeKey.key(fan)) { return Int(raw) == 1 ? 1 : 0 }
         if let mask = smc.number("FS! ") { return Int(mask) & (1 << fan) != 0 ? 1 : 0 }
         return nil
     }
@@ -154,7 +155,11 @@ public final class FanController {
     public func isDirty() -> Bool {
         if (smc.number("Ftst") ?? 0) != 0 { return true }
         if (smc.number("FS! ") ?? 0) != 0 { return true }
-        return (0..<max(fanCount, 1)).contains { smc.number(FourCC("F\($0)Md")).map { Int($0) == 1 } ?? false }
+        // If startup detection failed, try both spellings now, so a crash leftover is still reported.
+        let spellings = modeKey.map { [$0] } ?? FanModeKey.allCases
+        return (0..<max(fanCount, 1)).contains { fan in
+            spellings.contains { smc.number($0.key(fan)).map { Int($0) == 1 } ?? false }
+        }
     }
 
     /// Maps 0…100 % onto the fan's own [min, max] RPM.
@@ -303,12 +308,12 @@ public final class FanController {
     /// Confirmation is only ever by reading the mode back as automatic.
     private func writeRelease(_ fan: Int, now: Date) {
         switch releaseKeys {
-        case .modeKey:
+        case .modeKey(let modeKey):
             let floor = limits.indices.contains(fan) ? limits[fan].min : 0
             // Unknown system target (e.g. startup recovery): do not lower the current one.
             let restore = max(floor, restoreTarget[fan] ?? smc.number(FourCC("F\(fan)Tg")) ?? floor)
             if restore > 0 { try? smc.write(FourCC("F\(fan)Tg"), value: restore) }
-            if (try? retryUncancellable(10, every: 0.05) { try smc.write(FourCC("F\(fan)Md"), value: 0) }) == nil {
+            if (try? retryUncancellable(10, every: 0.05) { try smc.write(modeKey.key(fan), value: 0) }) == nil {
                 log("fan \(fan): FAILED to write Md=0; will retry")
             }
             pendingRelease[fan] = now
@@ -366,7 +371,8 @@ public final class FanController {
     }
 
     private func writeMode(_ fan: Int, _ value: Double) -> Bool {
-        (try? smc.write(FourCC("F\(fan)Md"), value: value)) != nil
+        guard let modeKey else { return false }
+        return (try? smc.write(modeKey.key(fan), value: value)) != nil
     }
 
     private func waitForMode(_ fan: Int, _ value: Int, within seconds: TimeInterval, cancellable: Bool = true) -> Bool {

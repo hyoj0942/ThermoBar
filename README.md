@@ -85,6 +85,7 @@ Writing to the SMC is a bit like holding the thermostat for someone else's house
 |---|---|
 | **Apple M4 Pro** (MacBook Pro, Mac16,8), macOS 26.3 | ✅ Measured: sensors; fan takeover, hold and release through the helper (Manual, Temp Rules) and `tbctl fan-test`; release when the app crashes (`kill -9`) or the helper is stopped; release before sleep and takeover again after wake. Not yet observed: release by lease expiry when the app hangs |
 | **Apple M1 / M2 / M3** | 🟡 Should work by design: the same Apple Silicon code path handles both known fan-unlock variants (direct `F%dMd`, or the `Ftst` unlock), the M1/M2 sensor names and the M3's `Tf*` keys. **Not yet verified on real hardware.** [Feedback welcome](https://github.com/hyoj0942/ThermoBar/issues) |
+| **Apple M5 family** | 🟡 M5 firmware spells the fan mode key in lowercase (`F%dmd`) and has no `Ftst`. ThermoBar detects the spelling at startup (0.4.0/0.5.0 did not, so these Macs stayed in System Auto). Key layout confirmed from an M5 Max (Mac17,6) report; fan takeover **not yet verified on real hardware** |
 | **Intel Macs with fans** | 🟡 There is a code path (`F%dMd`, or the `FS! ` mask on older models), but it is untested |
 | **Fanless Macs** (MacBook Air) | Monitoring only. The dashboard hides the fan controls and the rpm chart |
 

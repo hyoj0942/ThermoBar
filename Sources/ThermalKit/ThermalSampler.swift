@@ -100,7 +100,8 @@ public final class ThermalSampler {
     private let hid: HIDThermalSensors?
     private let temperatureKeys: [(key: FourCC, category: SensorCategory, coreFloat: Bool)]
     private let fanAvailability: FanAvailability
-    private let hasModeKey: Bool
+    /// `F%dMd` or, on M5, `F%dmd`; nil on older Intel Macs (`FS! ` mask) and fanless Macs.
+    public let modeKey: FanModeKey?
     public let smcError: String?
 
     public init(platform: Platform = .current) {
@@ -133,7 +134,7 @@ public final class ThermalSampler {
         } else {
             self.fanAvailability = .unknown(error ?? "SMC unavailable")
         }
-        self.hasModeKey = smc?.readIfPresent("F0Md") != nil
+        self.modeKey = smc.flatMap { smc in FanModeKey.detect { smc.isPresent($0) } }
     }
 
     /// A missing `FNum` with no fan-0 speed key means a fanless Mac (MacBook Air), not an error.
@@ -202,11 +203,11 @@ public final class ThermalSampler {
     private func readFans() -> [FanStatus] {
         guard let smc, case .present(let count) = fanAvailability else { return [] }
         // Older Intel Macs have no F%dMd; forced mode is the "FS! " bitmask (bit n = fan n).
-        let forcedMask = hasModeKey ? nil : smc.number("FS! ").map { Int($0) }
+        let forcedMask = modeKey != nil ? nil : smc.number("FS! ").map { Int($0) }
         return (0..<count).map { index in
             let mode: FanMode
-            if hasModeKey {
-                mode = smc.number(FourCC("F\(index)Md")).flatMap { FanMode(rawValue: Int($0)) } ?? .unknown
+            if let modeKey {
+                mode = smc.number(modeKey.key(index)).flatMap { FanMode(rawValue: Int($0)) } ?? .unknown
             } else if let mask = forcedMask {
                 mode = mask & (1 << index) != 0 ? .forced : .auto
             } else {
